@@ -271,6 +271,10 @@ tr.alert-row td { background: rgba(240, 68, 56, .05); }
 .msstats b { font-size: 14px; font-weight: 600; }
 .msstats span { font-size: 11px; color: #7c8ab0; }
 
+/* 涨跌文字色：红涨绿跌（.up/.down 之前只有背景规则，表格里一直是白字） */
+.up { color: var(--up); }
+.down { color: var(--down); }
+
 .mstable { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .mstable th { text-align: left; color: #7c8ab0; font-weight: 500; padding: 8px 6px; border-bottom: 1px solid #232b45; white-space: nowrap; }
 .mstable td { padding: 8px 6px; border-bottom: 1px solid #1b2237; }
@@ -333,3 +337,19 @@ body[data-sys="ms"] .status { display: none; }
 }
 .msedit input:focus, .msedit select:focus { outline: none; border-color: #3b82f6; }
 tr.msedit td { background: rgba(59,130,246,.06); }
+
+/* 日内做T：自动刷新条 */
+.mslive { display:flex; align-items:center; gap:12px; margin-top:10px; font-size:12.5px; color:var(--dim); flex-wrap:wrap; }
+.mslive label { display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--dim); }
+.mslive input[type=checkbox] { accent-color:#53a6ff; cursor:pointer; }
+.mslive button { padding:4px 10px; font-size:12px; }
+
+/* 日内做T：急涨急杀整行底色高亮（红涨绿跌，A股口径） */
+.mstable tr.hot td { background: rgba(240,68,56,.055); }
+.mstable tr.hot-down td { background: rgba(18,183,106,.055); }
+.mstable tr.hot:hover td { background: rgba(240,68,56,.10); }
+.mstable tr.hot-down:hover td { background: rgba(18,183,106,.10); }
+
+/* 位阶表：现价贴住某条支撑/压力时用金色底提示（与急涨急杀的红绿底区分开） */
+.mstable tr.atlevel td { background: rgba(253,176,34,.075); }
+.mstable tr.atlevel:hover td { background: rgba(253,176,34,.13); }
