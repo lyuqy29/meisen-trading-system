@@ -82,14 +82,17 @@ function render(d) {
   nd.dataset.v = pct(c.bias60, 0);
 
   /* 九模型 */
+  const missNames = (m) => ((m && m.checks) || []).filter((c) => c.missing).map((c) => c.name);
   const grid = $('modelGrid');
   grid.innerHTML = '';
   (r.all_models || []).forEach((m) => {
     const k = m.status === '标准版' ? 'std' : m.status === '弱化版' ? 'weak'
       : m.status === '不成立' ? 'fail' : 'none';
+    const miss = missNames(m);
     const el = document.createElement('div');
     el.className = 'model-cell ' + k;
-    el.innerHTML = `<span class="nm">${m.name}</span><span class="st">${m.status}${m.passed ? ` · ${m.passed}/${m.total}` : ''}</span>`;
+    el.innerHTML = `<span class="nm">${m.name}</span><span class="st">${m.status}${m.passed ? ` · ${m.passed}/${m.total}` : ''}</span>` +
+      (miss.length ? `<span class="miss-tag" title="缺料：${miss.join('、')}，不计入分母">○ ${miss.length} 项缺料</span>` : '');
     grid.appendChild(el);
   });
 
@@ -99,9 +102,18 @@ function render(d) {
   if (!best) {
     cl.innerHTML = '<span class="empty-note">无模型命中：按体系不做，等异动出现。</span>';
   } else {
+    const miss = missNames(best);
+    // 缺料项被从分母里剔除（models.py 的 total 只数非 missing 的），
+    // 所以「标准版」可能是少验了一条得来的 —— 显式提示，别让人扫一眼就下单
+    const missNote = miss.length
+      ? ` <span style="color:#fdb022">（${miss.length} 项缺料未验：${miss.join('、')}）</span>` : '';
+    const warn = (best.level === '标准版' && miss.length)
+      ? `<div class="miss-warn">这个「标准版」是少验了 ${miss.length} 项得来的：${miss.join('、')}。
+         缺料项不计入分母、也不扣分，机器默认放过 —— 下单前请自己核对。</div>` : '';
     cl.innerHTML = `<div style="margin-bottom:10px;font-size:12.5px;color:var(--dim2)">
         ${best.name} · <b style="color:${best.level === '标准版' ? '#3ddc97' : '#fdb022'}">${best.level}</b>
-        · ${best.passed}/${best.total} 项通过</div>` +
+        · ${best.passed}/${best.total} 项通过${missNote}</div>` +
+      warn +
       best.checks.map((k) => {
         const icon = k.missing ? '○' : k.pass ? '✅' : '❌';
         const c2 = k.missing ? 'miss' : k.pass ? 'ok' : 'no';

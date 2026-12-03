@@ -1,0 +1,21 @@
+<!DOCTYPE html><meta charset="utf-8"><title>m</title>
+<style>body{background:#0b1020;color:#cfe;font:13px monospace;padding:8px}iframe{width:390px;height:900px;border:1px solid #345}</style>
+<iframe id="f" src="/?sys=ms&view=intraday&code=601872&nolf=1&v=9"></iframe>
+<pre id="out">wait…</pre>
+<script>
+document.getElementById('f').addEventListener('load', async () => {
+  const f = document.getElementById('f'), w = f.contentWindow, d = f.contentDocument;
+  await new Promise(r => setTimeout(r, 4000));
+  const de = d.documentElement;
+  const lines = [
+    'viewport: ' + w.innerWidth + 'x' + w.innerHeight,
+    'documentElement.scrollWidth: ' + de.scrollWidth,
+    'body.scrollWidth: ' + d.body.scrollWidth,
+    'page overflow: ' + (de.scrollWidth > w.innerWidth ? 'YES(' + (de.scrollWidth - w.innerWidth) + 'px)' : 'no'),
+    'nav scrollWidth/clientWidth: ' + (() => { const n = d.getElementById('msTabs'); return n ? n.scrollWidth + '/' + n.clientWidth : '—'; })(),
+    'header scrollWidth/clientWidth: ' + (() => { const n = d.querySelector('header'); return n ? n.scrollWidth + '/' + n.clientWidth : '—'; })(),
+  ];
+  document.getElementById('out').textContent = lines.join('\n');
+  document.title = 'MOBILE-' + (de.scrollWidth > w.innerWidth ? 'OVERFLOW' : 'OK');
+});
+</script>

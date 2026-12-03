@@ -622,6 +622,12 @@ def plan() -> dict:
 
 
 # ---------------------------------------------------------------- 日内做T
+# 日内做T：当日最强 T 机会的筛选参数
+TOP_T_MAX = 8          # 最多列几个（够复盘，又不至于刷屏）
+TOP_T_GAP_MIN = 20     # 相邻两个点的最小间隔（分钟），同一波段不重复标
+TOP_T_MIN_CHG = 0.5    # 强度门槛：分钟涨跌 >= 0.5%
+TOP_T_MIN_VMUL = 2.0   # 或者：涨跌 >= 0.25% 且量比 >= 2.0（放量小跑也算）
+
 MIN = "https://web.ifzq.gtimg.cn/appstock/app/minute/query?code={sym}"
 # 同一份分时数据在 proxy 上另有一个入口，结构完全一致（data.<sym>.data.data / .qt）
 MIN_PROXY = "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/minute/query?code={sym}"
@@ -780,11 +786,18 @@ def intraday(code: str) -> dict:
         cand.sort(key=lambda x: x["score"], reverse=True)
         top, used = [], []
         for c in cand:
-            if any(abs(int(c["t"]) - int(u)) < 20 for u in used):
+            # 强度门槛：太弱的一分钟波动不算 T 机会。不设门槛时，安静的日子
+            # 也会被噪声（±0.1%、量比 0.6×）填满，看着像有 8 个机会其实是假的。
+            strong = abs(c["chg"]) >= TOP_T_MIN_CHG or \
+                (abs(c["chg"]) >= TOP_T_MIN_CHG / 2 and c["vmul"] >= TOP_T_MIN_VMUL)
+            if not strong:
+                continue
+            # 间隔门槛：同一个波段不重复标记
+            if any(abs(int(c["t"]) - int(u)) < TOP_T_GAP_MIN for u in used):
                 continue
             used.append(c["t"])
             top.append(c)
-            if len(top) >= 3:
+            if len(top) >= TOP_T_MAX:
                 break
         top.sort(key=lambda x: x["t"])
 
@@ -888,6 +901,8 @@ def intraday(code: str) -> dict:
             "state": state, "dist_ma20": d20, "score": score, "tags": tags,
             "early": early,
             "topT": top,
+            "topT_rule": {"max": TOP_T_MAX, "gap_min": TOP_T_GAP_MIN,
+                          "min_chg": TOP_T_MIN_CHG, "min_vmul": TOP_T_MIN_VMUL},
             "range_pos": round((pts[-1]["price"] - low) / (high - low) * 100, 0) if high > low else 50,
             "points": pts[:600], "index": [{"t": k, "pct": v} for k, v in list(idx_map.items())[:600]],
             "signals": dedup[-40:],

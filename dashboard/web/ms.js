@@ -275,7 +275,8 @@
     const y = (v) => h - 12 - (v - min) / (max - min || 1) * (h - 24);
     ctx.beginPath();
     vals.forEach((v, i) => (i ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v))));
-    ctx.strokeStyle = vals[vals.length - 1] >= vals[0] ? '#12b76a' : '#f04438';
+    // A股口径：红涨绿跌
+    ctx.strokeStyle = vals[vals.length - 1] >= vals[0] ? '#ff7b72' : '#3ddc97';
     ctx.lineWidth = 2;
     ctx.stroke();
     ctx.lineTo(x(vals.length - 1), h - 4); ctx.lineTo(x(0), h - 4); ctx.closePath();
@@ -510,6 +511,14 @@
       || '<li class="empty-note">今日没有触发急涨急跌类信号（振幅太小或没放量）</li>';
 
     const nearestBelow = nearest(d.last);
+    // 「最强 T 机会」的筛选规则来自后端，标签和空态都按实际门槛写，避免口径漂移
+    const rule = d.topT_rule || {};
+    const topTag = `|涨跌| × 量能倍数 · 门槛 |涨跌| ≥ ${rule.min_chg ?? 0.5}%`
+      + `（或 ≥ ${(rule.min_chg ?? 0.5) / 2}% 且量比 ≥ ${rule.min_vmul ?? 2}）`
+      + ` · 间隔 ≥ ${rule.gap_min ?? 20} 分钟 · 最多 ${rule.max ?? 8} 个`;
+    const topEmpty = `今天没有达到门槛的 T 机会：门槛是分钟涨跌 ≥ ${rule.min_chg ?? 0.5}%`
+      + `（或 ≥ ${(rule.min_chg ?? 0.5) / 2}% 且量比 ≥ ${rule.min_vmul ?? 2}）。`
+      + '振幅小、量能跟不上就没有可做的 T，硬做是给手续费打工。';
     const levelRows = levels.map((lv) => {
       const isSup = lv.side === 'support';
       const thin = Math.abs(lv.dist) <= 0.5;
@@ -531,7 +540,7 @@
           <div><div class="title">${esc(d.name)} <span class="code">${esc(d.code)}</span></div>
             <div class="empty-note">${esc(d.date)} · 昨收 ${fmt(d.prev_close)} · 日线${esc(d.state)}</div></div>
           <div class="price mono">${fmt(d.last)}</div>
-          <span class="pill ${d.chg >= 0 ? 'good' : 'bad'}">${d.chg >= 0 ? '+' : ''}${d.chg}%</span>
+          <span class="pill ${d.chg >= 0 ? 'up' : 'down'}">${d.chg >= 0 ? '+' : ''}${d.chg}%</span>
         </div>
         <div class="msstats">
           <div><b class="mono">${fmt(d.amp)}%</b><span>日内振幅</span></div>
@@ -544,7 +553,7 @@
       </div>
       ${posHtml(d)}
       <div class="card">
-        <h3>分时走势 <span class="tag">白=价格 黄=均价 柱=分钟量 紫=上证涨跌 虚线=支撑/压力</span></h3>
+        <h3>分时走势 <span class="tag">红涨绿跌=价格 黄=均价 红绿柱=分钟量 紫=上证 白点=最强T机会（红圈急涨/绿圈急跌）</span></h3>
         <canvas id="msTChart" height="320" style="width:100%"></canvas>
       </div>
       <div class="card">
@@ -558,9 +567,9 @@
       </div>
       <div class="grid2">
         <div class="card">
-          <h3>当日最强 T 机会 <span class="tag">|涨跌| × 量能倍数 · 底色 = 急涨急杀（|涨跌| ≥ 1%）</span></h3>
-          <table class="mstable"><thead><tr><th>时间</th><th>价格</th><th>分钟涨跌</th><th>量比</th><th>距均价</th><th>大盘</th><th>下方支撑</th><th>判定</th></tr></thead>
-          <tbody>${topRows || '<tr><td colspan="8" class="empty-note">无</td></tr>'}</tbody></table>
+          <h3>当日最强 T 机会 <span class="tag">${topTag}</span></h3>
+          <table class="mstable" id="msTopT"><thead><tr><th>时间</th><th>价格</th><th>分钟涨跌</th><th>量比</th><th>距均价</th><th>大盘</th><th>下方支撑</th><th>判定</th></tr></thead>
+          <tbody>${topRows || `<tr><td colspan="8" class="empty-note">${topEmpty}</td></tr>`}</tbody></table>
           <div class="empty-note" style="margin-top:8px">${earlyTxt}</div>
         </div>
         <div class="card">
@@ -663,8 +672,13 @@
     const pts = d.points || [], idx = d.index || [];
     if (pts.length < 2) return;
     const dpr = window.devicePixelRatio || 1;
-    const w = cv.parentElement.clientWidth - 24 || 900;
-    const H = 340, priceH = 190, volTop = 200, volH = 48, idxTop = 262, idxH = 48;
+    // 手机上卡片更窄：图例/时间轴会挤，改按视口比例给高度
+    const narrow = (cv.parentElement.clientWidth || 900) < 560;
+    const w = cv.parentElement.clientWidth - (narrow ? 12 : 24) || 900;
+    const H = narrow ? 260 : 340;
+    const scale = H / 340;
+    const priceH = 190 * scale, volTop = 200 * scale, volH = 48 * scale;
+    const idxTop = 262 * scale, idxH = 48 * scale;
     cv.width = w * dpr; cv.height = H * dpr; cv.style.height = H + 'px';
     const ctx = cv.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -687,7 +701,9 @@
     const vmax = Math.max(...pts.map((p) => p.vol), 1);
     pts.forEach((p, i) => {
       const h = p.vol / vmax * volH;
-      ctx.fillStyle = p.price >= (pts[i - 1] ? pts[i - 1].price : d.prev_close) ? 'rgba(18,183,106,.65)' : 'rgba(240,68,56,.65)';
+      // A股口径：红涨绿跌（红 = 比上一分钟高）
+      ctx.fillStyle = p.price >= (pts[i - 1] ? pts[i - 1].price : d.prev_close)
+        ? 'rgba(240,68,56,.65)' : 'rgba(18,183,106,.65)';
       ctx.fillRect(xs(i) - 0.8, volTop + volH - h, Math.max(1.6, (w - 92) / pts.length * 0.8), h);
     });
 
@@ -727,18 +743,30 @@
     pts.forEach((p, i) => (i ? ctx.lineTo(xs(i), ps(p.avg)) : ctx.moveTo(xs(i), ps(p.avg))));
     ctx.stroke();
 
-    // 价格线
+    // 价格线：A股口径红涨绿跌
     const up = d.last >= d.prev_close;
-    ctx.strokeStyle = up ? '#3ddc97' : '#ff7b72'; ctx.lineWidth = 1.8; ctx.beginPath();
+    ctx.strokeStyle = up ? '#ff7b72' : '#3ddc97'; ctx.lineWidth = 1.8; ctx.beginPath();
     pts.forEach((p, i) => (i ? ctx.lineTo(xs(i), ps(p.price)) : ctx.moveTo(xs(i), ps(p.price))));
     ctx.stroke();
 
-    // 标记最强 T 机会
+    // 标记最强 T 机会：深色外环兜边 + 白色实心 + 方向色描边
+    // 之前用红/绿实心圆，和红/绿价格线同色，点埋在线上看不出来。
+    // 白心负责「跳出来」，深色外环负责和底下的价格线/量柱切开，
+    // 方向色描边负责「是急涨还是急跌」，三层各管一件事。
     (d.topT || []).forEach((c) => {
       const i = pts.findIndex((p) => p.t === c.t);
       if (i < 0) return;
-      ctx.beginPath(); ctx.arc(xs(i), ps(c.price), 3.5, 0, Math.PI * 2);
-      ctx.fillStyle = c.dir === 'down' ? '#3ddc97' : '#f6c85f'; ctx.fill();
+      const cx = xs(i), cy = ps(c.price);
+      // 1) 深色外环：紧贴彩色描边外侧，避免点和自己压住的那条线糊在一起
+      ctx.beginPath(); ctx.arc(cx, cy, 5.7, 0, Math.PI * 2);
+      ctx.lineWidth = 1.4; ctx.strokeStyle = 'rgba(9,13,24,.92)'; ctx.stroke();
+      // 2) 白心
+      ctx.beginPath(); ctx.arc(cx, cy, 4.4, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff'; ctx.fill();
+      // 3) 方向色描边：红圈=急涨T出，绿圈=急跌正T
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = c.dir === 'down' ? '#3ddc97' : '#f04438';
+      ctx.stroke();
     });
 
     // 时间轴
@@ -851,6 +879,9 @@
       $('msCode').value = c;
       analyzeStock(c);
     }
-    window.addEventListener('resize', () => { if (ST.stock) drawSpark(ST.stock.closes); });
+    window.addEventListener('resize', () => {
+    if (ST.stock) drawSpark(ST.stock.closes);
+    if (ST.min && ST.view === 'intraday') drawIntraday(ST.min);   // 手机横竖屏切换后重画
+  });
   });
 })();

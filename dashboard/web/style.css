@@ -353,3 +353,71 @@ tr.msedit td { background: rgba(59,130,246,.06); }
 /* 位阶表：现价贴住某条支撑/压力时用金色底提示（与急涨急杀的红绿底区分开） */
 .mstable tr.atlevel td { background: rgba(253,176,34,.075); }
 .mstable tr.atlevel:hover td { background: rgba(253,176,34,.13); }
+
+/* 涨跌胶囊：A股口径红涨绿跌（与 .pill.good/.bad 的「语义好/坏」区分开） */
+.pill.up   { background: rgba(240,68,56,.14); color: #ff8a80; border-color: rgba(240,68,56,.38); }
+.pill.down { background: rgba(18,183,106,.14); color: #3ddc97; border-color: rgba(18,183,106,.38); }
+
+/* 缺料提示：模型「标准版」但有一项没验时，别让人只看等级 */
+.miss-tag { display: block; font-size: 10.5px; color: #fdb022; margin-top: 2px; opacity: .9; }
+.miss-warn {
+  margin: 0 0 12px; padding: 8px 10px; font-size: 12px; line-height: 1.6;
+  color: #fdb022; background: rgba(253,176,34,.08);
+  border-left: 3px solid #fdb022; border-radius: 3px;
+}
+
+/* ============================================================
+   手机 / 平板适配（<= 720px）
+   原则：表格自己横向滚，别把整页撑破；触控目标够大；
+        输入框 16px 以上避免 iOS 自动放大
+   ============================================================ */
+@media (max-width: 720px) {
+  main { padding: 12px 10px 48px; }
+
+  /* 顶栏与页签：横向滚动而不是换行挤压 */
+  header { flex-wrap: nowrap; overflow-x: auto; }
+  nav.tabs, #msTabs {
+    flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch;
+    scrollbar-width: none; padding: 0 10px;
+  }
+  nav.tabs::-webkit-scrollbar, #msTabs::-webkit-scrollbar { display: none; }
+  nav.tabs button, #msTabs button { flex: 0 0 auto; padding: 12px 10px; font-size: 12.5px; white-space: nowrap; }
+
+  /* 卡片：内容（宽表格）自己滚，标题跟着卡片走 */
+  .card { padding: 14px 12px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+  h3 { font-size: 14px; }
+  h3 .tag { font-size: 10.5px; }
+
+  /* 表格：字号和留白收一收，尽量少滚 */
+  .mstable { font-size: 12px; }
+  .mstable th, .mstable td { padding: 7px 5px; }
+  table.wl { font-size: 12px; }
+  table.wl th, table.wl td { padding: 8px 6px; }
+
+  /* 最占宽的几列在手机上先藏起来（看整体趋势够用） */
+  #msTopT th:nth-child(4), #msTopT td:nth-child(4),   /* 量比 */
+  #msTopT th:nth-child(5), #msTopT td:nth-child(5),   /* 距均价 */
+  #msTopT th:nth-child(6), #msTopT td:nth-child(6) {  /* 大盘 */
+    display: none;
+  }
+
+  /* 触控：按钮和输入框别太小 */
+  button { min-height: 40px; }
+  input, select, textarea { font-size: 16px; min-height: 40px; }
+  .mscalc input, .mscalc select { max-width: none; }
+  .mscalc label { min-width: 45%; }
+  .mssearch input { max-width: none; }
+  .mslive { gap: 8px; }
+  .mslive button { padding: 8px 12px; }
+
+  /* 统计格：两列，别挤成一长条 */
+  .msstats { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .msstats b { font-size: 13px; }
+
+  .mshead .price { font-size: 19px; }
+  .mshead .title { font-size: 15px; }
+
+  /* 结算区小标题不必再左对齐缩进 */
+  .mskv > div { font-size: 12px; }
+}
