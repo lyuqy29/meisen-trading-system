@@ -499,7 +499,9 @@
           devAvg === null ? '—' : (devAvg >= 0 ? '+' : '') + devAvg.toFixed(2) + '%'}</td>
         <td class="mono ${(c.index_pct || 0) >= 0 ? 'up' : 'down'}">${c.index_pct === null ? '—' : c.index_pct + '%'}</td>
         <td>${sup ? `<span class="empty-note">${esc(sup.name)} −${sup.dist.toFixed(1)}%</span>` : '—'}</td>
-        <td><span class="pill ${c.rule_tone || 'dim'}">${esc(c.rule || '—')}</span></td>
+        <td>${c.dir === 'down'
+          ? (c.index_pct !== null && c.index_pct <= -0.3 ? '<span class="pill good">正T买点候选</span>' : '<span class="pill bad">独立杀跌·不做</span>')
+          : '<span class="pill warn">T 出参考</span>'}</td>
       </tr>`;
     }).join('');
     const sigRows = (d.signals || []).slice(-12).reverse().map((s) => `
@@ -566,22 +568,13 @@
       <div class="grid2">
         <div class="card">
           <h3>当日最强 T 机会 <span class="tag">${topTag}</span></h3>
-          <table class="mstable" id="msTopT"><thead><tr><th>时间</th><th>价格</th><th>分钟涨跌</th><th>量比</th><th>距均价</th><th>大盘</th><th>下方支撑</th><th>规则校验</th></tr></thead>
+          <table class="mstable" id="msTopT"><thead><tr><th>时间</th><th>价格</th><th>分钟涨跌</th><th>量比</th><th>距均价</th><th>大盘</th><th>下方支撑</th><th>判定</th></tr></thead>
           <tbody>${topRows || `<tr><td colspan="8" class="empty-note">${topEmpty}</td></tr>`}</tbody></table>
-          <div class="empty-note" style="margin-top:8px">
-            口径差异（为什么它和右侧信号对不上）：<b>本表按「分钟波动 × 量能」排最活跃的时刻</b>，
-            只说明当时在放量波动；<b>最后一列才判断够不够格做 T</b>（±0.6% + 量比 1.8× + 大盘同步）。
-            「幅度不足」「量能不足」的点在右侧信号里不会出现。
-          </div>
-          <div class="empty-note" style="margin-top:6px">${earlyTxt}</div>
+          <div class="empty-note" style="margin-top:8px">${earlyTxt}</div>
         </div>
         <div class="card">
-          <h3>信号时间轴 <span class="tag">规则触发点 · 最近 12 条</span></h3>
+          <h3>信号时间轴 <span class="tag">最近 12 条</span></h3>
           <ul class="mslist">${sigRows}</ul>
-          <div class="empty-note" style="margin-top:8px">
-            只记录触发规则的点：急跌（−0.6% + 1.8× + 大盘同步）、独立杀跌、急涨（+0.6% + 1.8×）、
-            上穿/下穿均价（偏离 ≥0.3%）、偏离均价（±1.5%）。左侧是活跃度榜，不会一一对应。
-          </div>
         </div>
       </div>
       <div class="card">
