@@ -72,6 +72,24 @@ http://127.0.0.1:8777/?tab=positions               # 量价时空：持仓管理
 | POST | `/api/ms/make-plan` | 生成交易计划并写入 plans/ |
 | GET | `/api/health` | 健康检查 |
 
+## 开机自启
+
+**macOS（本项目环境，已验证）**
+
+```bash
+cd dashboard
+bash autostart-macos.sh install     # 安装 LaunchAgent：登录后自动启动，崩溃自动重启
+bash autostart-macos.sh status      # 查看状态（state/pid/health）
+bash autostart-macos.sh uninstall   # 卸载
+PORT=9000 bash autostart-macos.sh install   # 换端口
+```
+
+- 机制：`~/Library/LaunchAgents/com.quyang.liuliu-dashboard.plist`，`RunAtLoad` + `KeepAlive`
+- 日志：`~/Library/Logs/liuliu-dashboard.log`
+- 实测：`kill -9` 后约 5 秒自动拉起（pid 变化，health 恢复）
+
+**Windows**：见 `AUTOSTART.md`（注册表 Run 键 + `run-hidden.vbs` 隐藏窗口）与 `deploy/win7/`（便携 Python 3.8.10 包）。
+
 ## 数据源与降级
 
 | 数据 | 来源 | 说明 |
