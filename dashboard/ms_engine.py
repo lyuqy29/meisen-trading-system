@@ -627,6 +627,18 @@ TOP_T_MAX = 8          # 最多列几个（够复盘，又不至于刷屏）
 TOP_T_GAP_MIN = 20     # 相邻两个点的最小间隔（分钟），同一波段不重复标
 TOP_T_MIN_CHG = 0.5    # 强度门槛：分钟涨跌 >= 0.5%
 TOP_T_MIN_VMUL = 2.0   # 或者：涨跌 >= 0.25% 且量比 >= 2.0（放量小跑也算）
+SIG_MIN_CHG = 0.6      # 信号阈值：分钟涨跌 >= 0.6%
+SIG_MIN_VMUL = 1.8     # 信号阈值：量比 >= 1.8
+
+def _t_rule(chg: float, vmul: float, idx: float | None) -> tuple[str, str]:
+    """用「信号」的阈值给最活跃分钟做规则校验，避免和信号时间轴口径混淆。"""
+    if chg <= -SIG_MIN_CHG and vmul >= SIG_MIN_VMUL:
+        return ("急跌正T", "good") if (idx is not None and idx <= -0.3) else ("独立杀跌·不做", "bad")
+    if chg >= SIG_MIN_CHG and vmul >= SIG_MIN_VMUL:
+        return ("急涨T出", "warn")
+    if abs(chg) < SIG_MIN_CHG:
+        return (f"幅度不足（需±{SIG_MIN_CHG:g}%）", "dim")
+    return (f"量能不足（需{SIG_MIN_VMUL:g}×）", "dim")
 
 MIN = "https://web.ifzq.gtimg.cn/appstock/app/minute/query?code={sym}"
 # 同一份分时数据在 proxy 上另有一个入口，结构完全一致（data.<sym>.data.data / .qt）
@@ -780,9 +792,12 @@ def intraday(code: str) -> dict:
             vmul = p["vol"] / (sum(win) / len(win)) if sum(win) else 0
             if vmul <= 0:
                 continue
+            it_pct = idx_map.get(p["t"])
+            rule, rule_tone = _t_rule(chg, vmul, it_pct)
             cand.append({"t": p["t"], "price": p["price"], "chg": round(chg, 2),
-                         "vmul": round(vmul, 1), "index_pct": idx_map.get(p["t"]),
-                         "score": abs(chg) * min(vmul, 6), "dir": "up" if chg > 0 else "down"})
+                         "vmul": round(vmul, 1), "index_pct": it_pct,
+                         "score": abs(chg) * min(vmul, 6), "dir": "up" if chg > 0 else "down",
+                         "rule": rule, "rule_tone": rule_tone})
         cand.sort(key=lambda x: x["score"], reverse=True)
         top, used = [], []
         for c in cand:
