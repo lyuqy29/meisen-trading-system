@@ -1,7 +1,16 @@
-"""行情与指标层：拉取 A 股前复权日 K，计算移动平均带、乖离、异动事件。
+"""行情与指标层：拉取日 K（A 股前复权 / 港股），计算移动平均带、乖离、异动事件。
 
 数据源：腾讯 web.ifzq.gtimg.cn（实测最稳定）。仅用标准库。
 所有口径对应 laofan-trading-system/references/ma-band.md 与 models.md 的 ※ 量化定义。
+
+支持市场：
+    A 股   sh600519 / sz300750 / bj8xxxxx（6 位）
+    港股   hk00700（5 位，可写 00700 / 700.hk）
+
+⚠️ 港股只做「行情 + 指标 + 异动标签」，九大模型对它不适用：
+   模型的核心要素「异动价」= 涨停 / 跌停 / 涨停破板，而港股没有涨跌停，
+   limit_pct() 对港股返回 100 使其永不触发。因此 models.evaluate() 在港股上
+   必然返回「无模型命中」。详细说明见 models.py 顶部的声明。
 """
 from __future__ import annotations
 
@@ -34,9 +43,24 @@ class DataSourceError(RuntimeError):
     """
 
 
+def _hk_symbol(base: str) -> str:
+    b = (base or "").strip()
+    if not b.isdigit() or not (1 <= len(b) <= 5):
+        raise DataSourceError("港股代码格式不对，请写成 hk00700 或 00700")
+    return "hk" + b.zfill(5)
+
+
 def symbol_of(code: str) -> str:
-    """代码 → 腾讯符号（sh600519）。非法代码抛 DataSourceError 而不是 ValueError。"""
-    raw = str(code or "").strip().lower().replace(".", "").replace(" ", "")
+    """代码 → 腾讯符号（sh600519 / hk00700）。非法代码抛 DataSourceError 而不是 ValueError。"""
+    raw = str(code or "").strip().lower().replace(" ", "").replace(".", "")
+    # 港股：hk00700 / 00700 / 700.hk（点已被去掉，剩下 700hk）
+    if raw.endswith("hk") and raw[:-2].isdigit():
+        return _hk_symbol(raw[:-2])
+    if raw.startswith("hk") and raw[2:].isdigit():
+        return _hk_symbol(raw[2:])
+    # 裸的 5 位且以 0 开头一律按港股处理（A 股是 6 位，5 位是港股的标准写法）
+    if raw.isdigit() and len(raw) == 5 and raw.startswith("0"):
+        return _hk_symbol(raw)
     if raw[:2] in ("sh", "sz", "bj"):
         prefix, base = raw[:2], raw[2:]
     elif raw[:2] in ("60", "68", "90", "51", "58", "11"):
@@ -46,13 +70,26 @@ def symbol_of(code: str) -> str:
     elif raw[:2] in ("43", "83", "87", "92"):
         prefix, base = "bj", raw
     else:
-        raise DataSourceError("请输入 6 位 A 股代码（一次一个），例如 600519")
+        raise DataSourceError("请输入 6 位 A 股代码，或港股代码（如 hk00700 / 00700）")
     if len(base) != 6 or not base.isdigit():
-        raise DataSourceError("请输入 6 位 A 股代码（一次一个），例如 600519")
+        raise DataSourceError("请输入 6 位 A 股代码，或港股代码（如 hk00700 / 00700）")
     return prefix + base
 
 
+def is_hk(sym: str) -> bool:
+    return str(sym or "").startswith("hk")
+
+
 def limit_pct(sym: str, name: str = "") -> float:
+    """涨跌停幅度（%），用于 events() 判定涨停/跌停/涨停破板。
+
+    港股返回 100（永不触发）：港股没有涨跌停制度。
+    ⚠️ 这个值会连带让九大模型的「异动价」要素在港股上永远不成立，
+       所以 models.evaluate() 对港股的结果必然是「无模型命中」——
+       这是设计使然，详见 models.py 顶部的说明。
+    """
+    if is_hk(sym):
+        return 100.0
     if "ST" in name.upper():
         return 5.0
     base = sym[2:]

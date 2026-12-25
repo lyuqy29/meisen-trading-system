@@ -171,20 +171,30 @@
     try {
       const d = await api('/api/ms/sentiment');
       ST.sent = d;
-      const tone = d.temp >= 60 ? 'good' : d.temp >= 40 ? 'warn' : 'bad';
+      // 取数失败时不显示温度：宁可说「不知道」，也不能把缺失当成冰点
+      const failed = d.temp === null || d.temp === undefined;
+      const tone = failed ? 'bad'
+        : d.level === '过热' ? 'hot'
+        : d.temp >= 60 ? 'good' : d.temp >= 40 ? 'warn' : 'bad';
       const zt = (d.zt_top || []).map((x) => `<span class="pill good">${esc(x.name)} ${x.board}板</span>`).join(' ') || '—';
+      const tempCell = failed
+        ? '<div><b><span class="pill bad">取数失败</span></b><span>温度不计算</span></div>'
+        : `<div><b><span class="pill ${tone}">${esc(d.level)}</span></b><span>温度 ${d.temp}/100</span></div>`;
+      const pctLine = (d.net_pct === null || d.net_pct === undefined) ? ''
+        : `<div><span>分位</span><b>涨跌停净额 ${d.net_pct}% · 最高连板 ${d.mb_pct}%（近 ${d.hist_days} 日）</b></div>`;
       $('scanSent').innerHTML = `
         <div class="card">
           <h3>市场情绪 <span class="tag">${esc(d.asof)}</span></h3>
           <div class="msstats">
-            <div><b><span class="pill ${tone}">${esc(d.level)}</span></b><span>温度 ${d.temp}/100</span></div>
-            <div><b class="mono up">${d.limit_up}</b><span>涨停家数</span></div>
-            <div><b class="mono down">${d.limit_down}</b><span>跌停家数</span></div>
-            <div><b class="mono">${d.max_board} 板</b><span>最高连板</span></div>
+            ${tempCell}
+            <div><b class="mono up">${d.limit_up === null ? '—' : d.limit_up}</b><span>涨停家数</span></div>
+            <div><b class="mono down">${d.limit_down === null ? '—' : d.limit_down}</b><span>跌停家数</span></div>
+            <div><b class="mono">${d.max_board === null ? '—' : d.max_board + ' 板'}</b><span>最高连板</span></div>
             <div><b class="mono ${(d.index_chg || 0) >= 0 ? 'up' : 'down'}">${pct(d.index_chg, 2)}</b><span>上证涨跌</span></div>
           </div>
           <div class="mskv" style="margin-top:12px">
             <div><span>连板梯队</span><b>${zt}</b></div>
+            ${pctLine}
           </div>
           <div class="empty-note" style="margin-top:8px">${esc(d.note || '')}</div>
         </div>`;

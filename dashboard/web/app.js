@@ -46,7 +46,13 @@ async function analyze(code) {
     STATE.code = d.ctx.code;
     localStorage.setItem('lf_code', d.ctx.code);
     render(d);
-    $('status').innerHTML = `<b>${d.ctx.name}</b> 数据截至 ${d.ctx.last_date}<br>机械口径 · 人工复核筹码与题材`;
+    $('status').innerHTML = `<b>${d.ctx.name}</b> 数据截至 ${d.ctx.last_date}<br>`
+      // 以后端返回的 models_applicable 为准（models.applies_to），缺字段时退回按代码判断
+      + ((d.models_applicable === false || String(d.ctx.symbol || '').startsWith('hk'))
+          ? '<span style="color:#fdb022">港股无涨跌停，九大模型依赖涨停/跌停异动，'
+            + '通常不会命中（「无模型命中」是预期结果）；'
+            + '均线三态、BIAS、位置与异动标签仍可参考</span>'
+          : '机械口径 · 人工复核筹码与题材');
   } catch (e) {
     $('status').textContent = '出错了';
     toast('分析失败：' + cleanError(e.message), 4000);

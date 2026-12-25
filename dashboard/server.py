@@ -72,12 +72,17 @@ def analyze(code: str) -> dict:
             return hit[1]
     ctx = market.build_context(code)
     ev = models.evaluate(ctx)
+    is_hk = market.is_hk(ctx.get("symbol") or "")
     payload = {
         "ok": True,
         "ctx": {k: v for k, v in ctx.items()
                 if k not in ("bars_full", "events_raw")},
         "result": ev,
-        "accuracy_note": "机械口径检测，仅覆盖可量化的部分；筹码分布与题材级别需人工确认。",
+        # 港股：九大模型的「异动价」=涨停/跌停，港股无涨跌停 ⇒ 模型不适用。
+        # 返回「无模型命中」是预期结果，不是取数失败。详见 models.py 顶部说明。
+        "models_applicable": models.applies_to(ctx.get("symbol") or ""),
+        "accuracy_note": (models.HK_NOT_APPLICABLE_NOTE if is_hk
+                          else "机械口径检测，仅覆盖可量化的部分；筹码分布与题材级别需人工确认。"),
     }
     with _cache_lock:
         _cache[key] = (now, payload)

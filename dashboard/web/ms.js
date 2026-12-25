@@ -408,13 +408,18 @@
   // 自动刷新：数据是 1 分钟分时、服务端缓存 60 秒，所以 60 秒一次最合适；
   // 只在交易时段、页面可见、且停留在做T页时刷新，避免把行情源刷成限流。
   const MIN_TTL = 60000;
-  const TRADING_WINDOWS = [[925, 1135], [1255, 1505]];
+  // A 股 09:30–11:30 / 13:00–15:00；港股 09:30–12:00 / 13:00–16:00（香港与北京同时区）
+  const TRADING_WINDOWS_A = [[925, 1135], [1255, 1505]];
+  const TRADING_WINDOWS_HK = [[925, 1205], [1255, 1610]];
+
+  const isHkCode = (c) => /^hk/i.test(String(c || '')) || /^0\d{4}$/.test(String(c || ''));
 
   function inTradingWindow(d = new Date()) {
     const day = d.getDay();
     if (day === 0 || day === 6) return false;            // 周末不开盘
     const hm = d.getHours() * 100 + d.getMinutes();
-    return TRADING_WINDOWS.some(([a, b]) => hm >= a && hm <= b);
+    const win = isHkCode(ST.code) ? TRADING_WINDOWS_HK : TRADING_WINDOWS_A;
+    return win.some(([a, b]) => hm >= a && hm <= b);
   }
 
   function minFresh() {
@@ -515,7 +520,8 @@
     const rule = d.topT_rule || {};
     const topTag = `|涨跌| × 量能倍数 · 门槛 |涨跌| ≥ ${rule.min_chg ?? 0.5}%`
       + `（或 ≥ ${(rule.min_chg ?? 0.5) / 2}% 且量比 ≥ ${rule.min_vmul ?? 2}）`
-      + ` · 间隔 ≥ ${rule.gap_min ?? 20} 分钟 · 最多 ${rule.max ?? 8} 个`;
+      + ` · 每 ${rule.bucket_min ?? 20} 分钟取最强一个（相邻至少隔 ${rule.min_gap ?? 5} 分钟）`
+      + ` · 最多 ${rule.max ?? 12} 个`;
     const topEmpty = `今天没有达到门槛的 T 机会：门槛是分钟涨跌 ≥ ${rule.min_chg ?? 0.5}%`
       + `（或 ≥ ${(rule.min_chg ?? 0.5) / 2}% 且量比 ≥ ${rule.min_vmul ?? 2}）。`
       + '振幅小、量能跟不上就没有可做的 T，硬做是给手续费打工。';
@@ -544,7 +550,7 @@
         </div>
         <div class="msstats">
           <div><b class="mono">${fmt(d.amp)}%</b><span>日内振幅</span></div>
-          <div><b class="mono">${fmt(d.amount_yi)} 亿</b><span>成交额</span></div>
+          <div><b class="mono">${fmt(d.amount_yi)} 亿${isHkCode(d.code) ? '港元' : ''}</b><span>成交额</span></div>
           <div><b class="mono">${d.range_pos}%</b><span>日内位置（0=最低）</span></div>
           <div><b class="mono">${fmt(d.high)}</b><span>日内最高</span></div>
           <div><b class="mono">${fmt(d.low)}</b><span>日内最低</span></div>

@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import re
@@ -89,17 +90,37 @@ def _cached(key: str, fn, ttl: int = _TTL):
     return val
 
 
+def _hk_symbol(base: str) -> str:
+    b = (base or "").strip()
+    if not b.isdigit() or not (1 <= len(b) <= 5):
+        raise DataError("港股代码格式不对，请写成 hk00700 或 00700")
+    return "hk" + b.zfill(5)
+
+
+def is_hk(sym_or_code: str) -> bool:
+    s = str(sym_or_code or "").strip().lower()
+    return s.startswith("hk") or (s.isdigit() and len(s) == 5 and s.startswith("0"))
+
+
 def symbol_of(code: str) -> str:
-    code = str(code).strip().lower()
+    code = str(code).strip().lower().replace(" ", "").replace(".", "")
+    if code.endswith("hk") and code[:-2].isdigit():      # 0700.hk
+        return _hk_symbol(code[:-2])
+    if code.startswith("hk") and code[2:].isdigit():
+        return _hk_symbol(code[2:])
+    if code.isdigit() and len(code) == 5 and code.startswith("0"):
+        return _hk_symbol(code)
     if code[:2] in ("sh", "sz", "bj"):
-        return code
+        code = code[2:]
+    if len(code) != 6 or not code.isdigit():
+        raise DataError("代码格式不对，试试 6 位 A 股代码（600519）或港股（hk00700）")
     if code.startswith(("60", "68", "90", "51", "58")):
         return "sh" + code
     if code.startswith(("00", "30", "20", "15", "16", "39")):
         return "sz" + code
     if code.startswith(("43", "83", "87", "92")):
         return "bj" + code
-    raise DataError("代码格式不对，试试 6 位代码，例如 600519")
+    raise DataError("代码格式不对，试试 6 位 A 股代码（600519）或港股（hk00700）")
 
 
 def kline(sym: str, n: int = 130, tries: int = 3, timeout: int = 20) -> list[dict]:
@@ -623,10 +644,100 @@ def plan() -> dict:
 
 # ---------------------------------------------------------------- 日内做T
 # 日内做T：当日最强 T 机会的筛选参数
-TOP_T_MAX = 8          # 最多列几个（够复盘，又不至于刷屏）
-TOP_T_GAP_MIN = 20     # 相邻两个点的最小间隔（分钟），同一波段不重复标
+TOP_T_MAX = 12         # 安全上限（按时间先后截断，不是按分数截断）
+TOP_T_BUCKET = 20      # 固定 20 分钟一个区间，每个区间只留最强的那个点
+TOP_T_MIN_GAP = 5      # 相邻两个点至少隔 5 分钟（真实时钟），去掉同一波的连号分钟
 TOP_T_MIN_CHG = 0.5    # 强度门槛：分钟涨跌 >= 0.5%
 TOP_T_MIN_VMUL = 2.0   # 或者：涨跌 >= 0.25% 且量比 >= 2.0（放量小跑也算）
+
+
+def _clock_minute(t: str) -> int:
+    """HHMM → 当天第几分钟（真实时钟，跨午休会自然拉开距离）。"""
+    try:
+        return int(str(t)[:2]) * 60 + int(str(t)[2:4])
+    except (TypeError, ValueError):
+        return 0
+
+
+def _bucket_of(t: str, is_hk: bool) -> int:
+    """HHMM → 所属的固定时间桶编号。
+
+    上午用 0、1、2…；下午统一加 1000 偏移。
+    这样 11:30 与 13:01 不会因为「交易分钟都被压到午休两侧」而落进同一个桶——
+    它们是上午尾盘和下午开盘，是两件事。
+    """
+    hm = _clock_minute(t)
+    open_am = 9 * 60 + 30
+    am_len = 150 if is_hk else 120          # 港股上午到 12:00，A 股到 11:30
+    if hm <= open_am + am_len:
+        return max(0, hm - open_am) // TOP_T_BUCKET
+    return 1000 + max(0, hm - 13 * 60) // TOP_T_BUCKET
+
+
+def _sid_minute(t: str, is_hk: bool) -> int:
+    """把 HHMM 换算成「自开盘起的交易分钟数」，把午休挖掉。
+
+    A 股：09:30–11:30 记 0–120，13:00–15:00 接 120–240。
+    港股：09:30–12:00 记 0–150，13:00–16:00 接 150–330。
+    """
+    try:
+        hm = int(str(t)[:2]) * 60 + int(str(t)[2:4])
+    except (TypeError, ValueError):
+        return 0
+    open_am = 9 * 60 + 30
+    if is_hk:
+        am_len = 150                     # 09:30–12:00
+    else:
+        am_len = 120                     # 09:30–11:30
+    if hm <= open_am + am_len:
+        return max(0, hm - open_am)
+    return am_len + max(0, hm - 13 * 60)
+
+
+def pick_top_t(cand: list[dict], is_hk: bool = False) -> list[dict]:
+    """从候选分钟里挑出「当日最强 T 机会」。
+
+    之前用「按分数全局贪心 + 20 分钟内互斥」，后出现的强点会抢占窗口、
+    把先前已经显示的点挤掉，导致列表和分时图上的标记会莫名消失/被覆盖。
+
+    现在改成**固定时间分桶**：把交易日切成连续的 TOP_T_BUCKET 分钟区间，
+    每个区间内只保留最强的那一个点。
+    - 区间一旦过去，里面不会再冒出新分钟，结果就永久固定；
+    - 后面的区间只影响自己，不可能回头覆盖前面的区间。
+
+    分桶之后再做一次「最小间隔」过滤：按时间顺序走，与上一个保留点相隔
+    不到 TOP_T_MIN_GAP 真实分钟的就丢掉**后来那个**。因为只向前丢弃，
+    已经保留的点永远不会被删掉，单调性依然成立。
+    这一步是为了去掉同一个波段的连号分钟（分桶边界会把一次 3 分钟的
+    连续下跌切成两个桶，各出一个点，看着像重复）。
+    注意间隔用真实时钟而不是交易分钟：11:28 与 13:01 交易分钟只差 3，
+    但一个是上午尾盘、一个是下午开盘，属于两件事，应当都保留。
+
+    所以「后面覆盖前面」在结构上被消除了，结果是当天数据的确定性函数，
+    与什么时候打开页面无关。
+    """
+    buckets: dict[int, dict] = {}
+    for c in cand:
+        strong = abs(c["chg"]) >= TOP_T_MIN_CHG or \
+            (abs(c["chg"]) >= TOP_T_MIN_CHG / 2 and c["vmul"] >= TOP_T_MIN_VMUL)
+        if not strong:
+            continue
+        b = _bucket_of(c["t"], is_hk)
+        cur = buckets.get(b)
+        if cur is None or c["score"] > cur["score"]:
+            buckets[b] = c
+
+    out, last_clock = [], None
+    for b in sorted(buckets):
+        c = buckets[b]
+        clk = _clock_minute(c["t"])
+        if last_clock is not None and clk - last_clock < TOP_T_MIN_GAP:
+            continue                    # 丢掉后出现的连号分钟，不回删已保留的
+        out.append(c)
+        last_clock = clk
+        if len(out) >= TOP_T_MAX:
+            break
+    return out
 
 MIN = "https://web.ifzq.gtimg.cn/appstock/app/minute/query?code={sym}"
 # 同一份分时数据在 proxy 上另有一个入口，结构完全一致（data.<sym>.data.data / .qt）
@@ -784,22 +895,7 @@ def intraday(code: str) -> dict:
                          "vmul": round(vmul, 1), "index_pct": idx_map.get(p["t"]),
                          "score": abs(chg) * min(vmul, 6), "dir": "up" if chg > 0 else "down"})
         cand.sort(key=lambda x: x["score"], reverse=True)
-        top, used = [], []
-        for c in cand:
-            # 强度门槛：太弱的一分钟波动不算 T 机会。不设门槛时，安静的日子
-            # 也会被噪声（±0.1%、量比 0.6×）填满，看着像有 8 个机会其实是假的。
-            strong = abs(c["chg"]) >= TOP_T_MIN_CHG or \
-                (abs(c["chg"]) >= TOP_T_MIN_CHG / 2 and c["vmul"] >= TOP_T_MIN_VMUL)
-            if not strong:
-                continue
-            # 间隔门槛：同一个波段不重复标记
-            if any(abs(int(c["t"]) - int(u)) < TOP_T_GAP_MIN for u in used):
-                continue
-            used.append(c["t"])
-            top.append(c)
-            if len(top) >= TOP_T_MAX:
-                break
-        top.sort(key=lambda x: x["t"])
+        top = pick_top_t(cand, is_hk(sym))
 
         # 去重：同类信号 10 分钟内只留第一个
         dedup, last = [], {}
@@ -901,7 +997,8 @@ def intraday(code: str) -> dict:
             "state": state, "dist_ma20": d20, "score": score, "tags": tags,
             "early": early,
             "topT": top,
-            "topT_rule": {"max": TOP_T_MAX, "gap_min": TOP_T_GAP_MIN,
+            "topT_rule": {"max": TOP_T_MAX, "bucket_min": TOP_T_BUCKET,
+                          "min_gap": TOP_T_MIN_GAP,
                           "min_chg": TOP_T_MIN_CHG, "min_vmul": TOP_T_MIN_VMUL},
             "range_pos": round((pts[-1]["price"] - low) / (high - low) * 100, 0) if high > low else 50,
             "points": pts[:600], "index": [{"t": k, "pct": v} for k, v in list(idx_map.items())[:600]],
@@ -979,44 +1076,149 @@ def del_review(rid: int) -> dict:
 
 # ---------------------------------------------------------------- 市场情绪（E3）
 UT = "7eea3edcaed734bea9cbfc24409ed989"
+POOLSIZE = 600        # 一天可能 400+ 家涨停，pagesize=100 会把最高连板截断
+HIST_DAYS = 20        # 用近 N 个交易日作为情绪的对照基准
+HIST_LOOKBACK_DAYS = 45   # 回看窗口上限（东财涨停池只留约 3 周历史，再往前是空）
+HIST_FILE = os.path.join(DATA, "ms_sentiment_hist.json")
 
 
-def _pool(kind: str) -> dict:
-    """涨停/跌停池：东财 push2ex，tc=家数，lbc=连板数。"""
+def _pool(kind: str, date: str | None = None, pz: int = POOLSIZE) -> dict:
+    """涨停/跌停池。tc=家数（全量准确），lbc=连板数。
+
+    按连板数降序取，保证最高连板不会被分页截断（按封板时间升序时，
+    第 100 条之后可能出现更高的板）。
+    """
+    d0 = date or time.strftime("%Y%m%d")
     url = (f"https://push2ex.eastmoney.com/getTopic{kind}Pool?ut={UT}&dpt=wz.ztzt"
-           f"&Pageindex=0&pagesize=100&sort=fbt%3Aasc&date={time.strftime('%Y%m%d')}")
+           f"&Pageindex=0&pagesize={pz}&sort=lbc%3Adesc&date={d0}")
     try:
         d = _get(url, "https://quote.eastmoney.com/", tries=1)
     except DataError:
-        return {"tc": None, "max_board": None, "top": []}
+        return {"tc": None, "max_board": None, "top": [], "ok": False}
     data = d.get("data") or {}
     items = data.get("pool") or []
     boards = [i.get("lbc") or 0 for i in items]
     top = [{"name": i.get("n"), "board": i.get("lbc"), "industry": i.get("hybk")}
            for i in sorted(items, key=lambda x: -(x.get("lbc") or 0))[:5]]
-    return {"tc": data.get("tc"), "max_board": max(boards) if boards else 0, "top": top}
+    tc = data.get("tc")
+    return {"tc": tc, "max_board": max(boards) if boards else 0,
+            "top": top, "ok": tc is not None}
+
+
+def _pct_rank(value, series) -> int | None:
+    """value 在 series 中的百分位（0—100）。series 为空返回 None。"""
+    if not series:
+        return None
+    below = sum(1 for x in series if x < value)
+    return round(below / len(series) * 100)
+
+
+def _hist_dates(n: int) -> list[str]:
+    """从今天往前取若干工作日的日期串。
+
+    东财涨停池只保留约 3 周历史（再往前查会返回空），所以回看窗口按自然日
+    封顶，避免为了凑满 n 天而空打几十个无效请求。
+    """
+    out, day = [], datetime.date.today()
+    floor = day - datetime.timedelta(days=HIST_LOOKBACK_DAYS)
+    while day >= floor and len(out) < n * 2:
+        if day.weekday() < 5:
+            out.append(day.strftime("%Y%m%d"))
+        day -= datetime.timedelta(days=1)
+    return out
+
+
+def _build_hist() -> dict:
+    """抓近 N 个交易日的涨停/跌停家数与最高连板，落盘缓存，一天只算一次。"""
+    import concurrent.futures as cf
+    need = HIST_DAYS + 2
+    dates = _hist_dates(need)
+    rows = []
+    with cf.ThreadPoolExecutor(max_workers=6) as ex:
+        fut = {dt: (ex.submit(_pool, "ZT", dt), ex.submit(_pool, "DT", dt)) for dt in dates}
+        for dt, (fz, fd) in fut.items():
+            zt, dtp = fz.result(), fd.result()
+            if not zt["ok"] or not zt["tc"]:
+                continue                                # 周末 / 节假日 / 取数失败
+            rows.append({"date": dt, "lu": zt["tc"], "ld": dtp["tc"] or 0,
+                         "mb": zt["max_board"] or 0})
+    rows.sort(key=lambda r: r["date"])
+    hist = {"built": time.strftime("%Y-%m-%d %H:%M:%S"), "symbol": "上证",
+            "days": rows[-HIST_DAYS:]}
+    try:
+        os.makedirs(DATA, exist_ok=True)
+        with open(HIST_FILE, "w", encoding="utf-8") as f:
+            json.dump(hist, f, ensure_ascii=False)
+    except OSError:
+        pass
+    return hist
+
+
+def _hist() -> list[dict]:
+    """近 N 个交易日的样本；当天构建过就直接用文件，否则重抓。"""
+    try:
+        with open(HIST_FILE, encoding="utf-8") as f:
+            hist = json.load(f)
+        days = hist.get("days") or []
+        if str(hist.get("built", ""))[:10] == time.strftime("%Y-%m-%d") and len(days) >= 5:
+            return days
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        pass
+    return _build_hist().get("days") or []
 
 
 def sentiment() -> dict:
     def build():
         import concurrent.futures as cf
         with cf.ThreadPoolExecutor(max_workers=2) as ex:
-            zt, dt = ex.submit(_pool, "ZT"), ex.submit(_pool, "DT")
-            zt, dt = zt.result(), dt.result()
+            fz, fd = ex.submit(_pool, "ZT"), ex.submit(_pool, "DT")
+            zt, dt = fz.result(), fd.result()
         ov = overview()
         sh = ov["indices"].get("上证") or {}
         chg = sh.get("ret1")
-        lu, ld = zt.get("tc") or 0, dt.get("tc") or 0
-        mb = zt.get("max_board") or 0
-        temp = 50 + (chg or 0) * 8 + (lu - ld) * 0.6 + (mb - 3) * 3
+
+        # 取数失败绝不当 0：涨停池挂掉时 (lu-ld) 会从 +73 变成 -15，
+        # 市场明明过热却被读成偏冷，比不给数字危险得多。
+        missing = [n for n, ok in (("涨停池", zt["ok"]), ("跌停池", dt["ok"])) if not ok]
+        if missing:
+            return {"limit_up": zt["tc"], "limit_down": dt["tc"], "max_board": zt["max_board"],
+                    "zt_top": zt["top"], "dt_top": dt["top"],
+                    "index_chg": chg, "index_state": sh.get("state"),
+                    "temp": None, "level": "取数失败", "missing": missing,
+                    "asof": time.strftime("%m-%d %H:%M"),
+                    "note": f"{'、'.join(missing)}取数失败，温度不计算——"
+                            "不要把它当成冰点，此时该看指数和量能自己做判断"}
+
+        lu, ld, mb = zt["tc"], dt["tc"] or 0, zt["max_board"] or 0
+        today = time.strftime("%Y%m%d")
+        # 基准样本要排除当天：否则拿今天和「含今天」的分布比，分位会被自己稀释
+        hist = [r for r in _hist() if r["date"] < today]
+        net_hist = [r["lu"] - r["ld"] for r in hist] if hist else []
+        mb_hist = [r["mb"] for r in hist] if hist else []
+        net_pct = _pct_rank(lu - ld, net_hist)
+        mb_pct = _pct_rank(mb, mb_hist)
+
+        if net_pct is None:
+            # 没有历史样本时退回旧口径，但把降级原因写出来
+            temp = 50 + (chg or 0) * 8 + (lu - ld) * 0.6 + (mb - 3) * 3
+            basis = "无历史样本，按绝对口径估算（对比基准缺失，仅作参考）"
+        else:
+            # 以近 N 个交易日的分布为基准：分位 50 = 典型日，
+            # 这样"普通日"落在中性，而不是像绝对口径那样一上来就偏热。
+            idx_term = max(-15.0, min(15.0, (chg or 0) * 8))
+            temp = 50 + idx_term + (net_pct - 50) * 0.7 + ((mb_pct or 50) - 50) * 0.2
+            basis = (f"以近 {len(hist)} 个交易日为基准：涨跌停净额处于 "
+                     f"{net_pct}% 分位，最高连板处于 {mb_pct}% 分位")
         temp = max(0, min(100, round(temp)))
         level = "过热" if temp >= 80 else "偏热" if temp >= 60 else "中性" if temp >= 40 else "偏冷" if temp >= 25 else "冰点"
         return {"limit_up": lu, "limit_down": ld, "max_board": mb,
-                "zt_top": zt.get("top") or [], "dt_top": dt.get("top") or [],
+                "zt_top": zt["top"], "dt_top": dt["top"],
                 "index_chg": chg, "index_state": sh.get("state"),
-                "temp": temp, "level": level,
+                "temp": temp, "level": level, "missing": [],
+                "net_pct": net_pct, "mb_pct": mb_pct, "hist_days": len(hist),
                 "asof": time.strftime("%m-%d %H:%M"),
-                "note": "涨跌家数接口在当前网络下不可用，温度用「指数涨跌 + 涨停/跌停家数 + 最高连板」合成"}
+                "note": basis + "。注意涨停家数是当日累计值，盘中读数天然偏低，"
+                                "跨时段不可直接比较"}
     return _cached("sentiment", build, ttl=300)
 
 

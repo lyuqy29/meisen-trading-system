@@ -421,3 +421,6 @@ tr.msedit td { background: rgba(59,130,246,.06); }
   /* 结算区小标题不必再左对齐缩进 */
   .mskv > div { font-size: 12px; }
 }
+
+/* 情绪「过热」用橙色：它是退潮预警，不该和「偏热」一样显示成绿色的好 */
+.pill.hot { background: rgba(251,146,60,.16); color: #fb923c; border-color: rgba(251,146,60,.45); }
